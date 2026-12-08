@@ -13,19 +13,24 @@ import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transfo
 env.allowLocalModels = false;
 
 const PARENT = 'https://www.youtube.com';
-const MODEL = 'onnx-community/whisper-base';
+const MODEL = 'onnx-community/whisper-large-v3-turbo';
 const send = (m) => { if (window.parent !== window) window.parent.postMessage(m, PARENT); };
 
 let loading = null;
 function load() {
   if (!loading) {
     loading = (async () => {
-      let device = 'wasm';
-      try { if (navigator.gpu && await navigator.gpu.requestAdapter()) device = 'webgpu'; } catch {}
+      let device = 'wasm', f16 = false;
+      try {
+        const a = navigator.gpu && await navigator.gpu.requestAdapter();
+        if (a) { device = 'webgpu'; f16 = a.features.has('shader-f16'); }
+      } catch {}
       const files = {};
       const asr = await pipeline('automatic-speech-recognition', MODEL, {
         device,
-        dtype: device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
+        dtype: device === 'webgpu'
+          ? (f16 ? { encoder_model: 'fp16', decoder_model_merged: 'q4f16' } : { encoder_model: 'q4', decoder_model_merged: 'q4' })
+          : 'q8',
         progress_callback: (p) => {
           if (p.status === 'progress' && p.total) {
             files[p.file] = [p.loaded, p.total];
@@ -35,7 +40,7 @@ function load() {
           }
         },
       });
-      send({ type: 'ready', device });
+      send({ type: 'ready', device, f16 });
       return asr;
     })();
     loading.catch((e) => { send({ type: 'error', message: 'Modell: ' + (e && e.message || e) }); loading = null; });
